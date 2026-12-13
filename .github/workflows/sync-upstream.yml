@@ -13,8 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
+          ref: master
           fetch-depth: 0
           persist-credentials: true
 
@@ -23,19 +24,28 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Add upstream and fetch
+      - name: Sync source and keep fork workflows
+        shell: bash
         run: |
-          git remote add upstream https://github.com/HBAI-Ltd/Toonflow-app.git || true
-          git fetch upstream
-
-      - name: Checkout default branch
-        run: |
-          git checkout master
-
-      - name: Merge upstream changes
-        run: |
-          git merge upstream/master --no-edit
-
-      - name: Push changes back to fork
-        run: |
-          git push origin master
+          set -euo pipefail
+          git fetch --no-tags https://github.com/HBAI-Ltd/Toonflow-app.git master
+          upstream=$(git rev-parse FETCH_HEAD)
+          target=refs/heads/upstream-master
+          if git show-ref --verify --quiet refs/remotes/origin/upstream-master; then
+            git switch --detach origin/upstream-master
+            git merge-base --is-ancestor "$upstream" HEAD && exit 0
+            if ! git merge --no-ff --no-commit "$upstream"; then
+            git rev-parse --verify MERGE_HEAD >/dev/null
+            git diff --quiet --diff-filter=U -- . ':(exclude).github/workflows/**' || exit 1
+          fi
+          else
+            git switch --orphan upstream-master
+            git read-tree "$upstream"
+            git rm -r --cached -f --ignore-unmatch -- .github/workflows
+            first=$(git commit-tree "$(git write-tree)" -p "$upstream" -m "Track upstream source separately from legacy master")
+            git push origin "$first:$target"
+            exit 0
+          fi
+          git rm -r -f --ignore-unmatch -- .github/workflows
+          git commit -m "Sync upstream source while preserving fork workflow policy"
+          git push origin "HEAD:$target"
